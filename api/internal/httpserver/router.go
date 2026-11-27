@@ -67,7 +67,7 @@ func NewServer(cfg config.Config, st store.Store, as store.AuthStore, idp Identi
 		idp:            idp,
 		checker:        checker,
 		clicks:         clicks,
-		validator:      urlvalidate.New(cfg.PublicHostnames),
+		validator:      urlvalidate.New(cfg.PublicHostnames, cfg.OwnURLAllowPrefixes...),
 		logger:         logger,
 		authPerIP:      ratelimit.New(6*time.Second, 10, limiterIdleTTL, limiterMaxKeys),
 		createPerUser:  ratelimit.New(time.Minute, 20, limiterIdleTTL, limiterMaxKeys),

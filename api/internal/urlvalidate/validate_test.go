@@ -24,6 +24,44 @@ func newTestValidator(resolved map[string][]string) *Validator {
 	return v
 }
 
+func TestValidateAllowedOwnPrefix(t *testing.T) {
+	v := New([]string{"afhs.my.id", "app.afhs.my.id", "afh.my.id", "app.afh.my.id"},
+		"app.afhs.my.id/vgc/", "bad-entry-no-slash", "app.afhs.my.id/no-trailing")
+	v.resolve = func(string) ([]net.IP, error) { return []net.IP{net.ParseIP("104.21.0.1")}, nil }
+
+	allowed := []string{
+		"https://app.afhs.my.id/vgc/",
+		"https://app.afhs.my.id/vgc/champions/#t=N4IgbiBcCMA0IFsog",
+		"https://APP.AFHS.MY.ID/vgc/scarlet-violet/",
+	}
+	for _, in := range allowed {
+		if _, err := v.Validate(in); err != nil {
+			t.Errorf("Validate(%q) = %v, want allowed", in, err)
+		}
+	}
+
+	rejected := []string{
+		"https://afhs.my.id/vgc/",                 // redirect host is never exempt
+		"https://app.afhs.my.id/",                 // outside the prefix
+		"https://app.afhs.my.id/vgc",              // prefix requires the trailing slash
+		"https://app.afhs.my.id/vgcx/",            // prefix is a path segment, not a string
+		"https://app.afhs.my.id/api/links",        // the API itself
+		"http://app.afhs.my.id/vgc/",              // https only
+		"https://app.afhs.my.id:8443/vgc/",        // no ports
+		"https://user@app.afhs.my.id/vgc/",        // no userinfo
+		"https://app.afhs.my.id/vgc/../api/links", // dot-segment escape
+		"https://app.afhs.my.id/vgc/%2e%2e/api/",  // encoded dot-segment escape
+		"https://app.afhs.my.id/vgc/..%2fapi/",    // encoded slash
+		"https://app.afh.my.id/vgc/",              // legacy host not listed
+		"https://app.afhs.my.id/no-trailing/x",    // malformed config entry ignored
+	}
+	for _, in := range rejected {
+		if _, err := v.Validate(in); !errors.Is(err, ErrOwnDomain) {
+			t.Errorf("Validate(%q) error = %v, want ErrOwnDomain", in, err)
+		}
+	}
+}
+
 func TestValidate(t *testing.T) {
 	v := newTestValidator(map[string][]string{
 		"example.com": {"93.184.216.34"},

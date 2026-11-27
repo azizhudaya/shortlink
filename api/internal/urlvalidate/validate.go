@@ -28,14 +28,58 @@ var (
 // Validator holds the hostnames this service answers on, so it can reject
 // destinations that point back at itself.
 type Validator struct {
-	ownHosts []string
+	ownHosts   []string
+	ownAllowed []ownPrefix
 	// resolve is injectable so tests can exercise the private-address branch
 	// without depending on real DNS.
 	resolve func(host string) ([]net.IP, error)
 }
 
-func New(ownHosts []string) *Validator {
-	return &Validator{ownHosts: ownHosts, resolve: net.LookupIP}
+// ownPrefix is an exception to the own-domain rule: a path on one of our own
+// hosts that is a real destination, not the redirector. The VGC Analyzer at
+// app.afhs.my.id/vgc/ is the case: its share links carry a team in the URL
+// fragment and need shortening, and they cannot loop because a short-code
+// path is never under an allowed prefix.
+type ownPrefix struct {
+	host string // lower-case hostname, no port
+	path string // escaped path prefix, starts and ends with "/"
+}
+
+// New builds a Validator. allowedOwnPrefixes are "host/path/" entries (e.g.
+// "app.afhs.my.id/vgc/") exempted from the own-domain check; malformed
+// entries are ignored.
+func New(ownHosts []string, allowedOwnPrefixes ...string) *Validator {
+	v := &Validator{ownHosts: ownHosts, resolve: net.LookupIP}
+	for _, raw := range allowedOwnPrefixes {
+		host, path, ok := strings.Cut(strings.TrimSpace(raw), "/")
+		if !ok || host == "" || path == "" || !strings.HasSuffix(path, "/") {
+			continue
+		}
+		v.ownAllowed = append(v.ownAllowed, ownPrefix{host: strings.ToLower(host), path: "/" + path})
+	}
+	return v
+}
+
+// isAllowedOwnURL reports whether u is under an allowed own prefix. It is
+// deliberately strict: https only, exact host, no port or userinfo, and no
+// dot-segments or encoded slashes that could step outside the prefix.
+func (v *Validator) isAllowedOwnURL(u *url.URL) bool {
+	if u.Scheme != "https" || u.User != nil || u.Port() != "" {
+		return false
+	}
+	p := u.EscapedPath()
+	lower := strings.ToLower(p)
+	if strings.Contains(p, "..") || strings.Contains(lower, "%2e") ||
+		strings.Contains(lower, "%2f") || strings.Contains(lower, "%5c") || strings.Contains(p, "\\") {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	for _, a := range v.ownAllowed {
+		if host == a.host && strings.HasPrefix(p, a.path) {
+			return true
+		}
+	}
+	return false
 }
 
 // Normalize adds a scheme to input that has none, so `example.com/page`
@@ -92,7 +136,7 @@ func (v *Validator) Validate(raw string) (string, error) {
 		return "", ErrNoHost
 	}
 
-	if v.isOwnHost(host) {
+	if v.isOwnHost(host) && !v.isAllowedOwnURL(u) {
 		return "", fmt.Errorf("%w: %s", ErrOwnDomain, host)
 	}
 

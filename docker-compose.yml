@@ -35,6 +35,9 @@ services:
       # links to them are rejected as own-domain: Caddy redirects them back
       # here (FR-29).
       PUBLIC_HOSTNAMES: afhs.my.id,app.afhs.my.id,afh.my.id,app.afh.my.id
+      # Own-host paths that are real destinations, exempt from the loop check:
+      # VGC Analyzer share links (pokemon-app, served by vgc-web).
+      OWN_URL_ALLOW_PREFIXES: app.afhs.my.id/vgc/
       PORT: "8080"
       # Secrets come only from /srv/shortlink/.env (0600); never committed (D17).
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}

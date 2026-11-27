@@ -18,6 +18,9 @@ type Config struct {
 	Port            string
 	DatabaseURL     string
 	PublicHostnames []string // used by urlvalidate to reject own-domain targets
+	// OwnURLAllowPrefixes are "host/path/" exceptions to the own-domain rule
+	// (e.g. "app.afhs.my.id/vgc/" so VGC Analyzer share links can be shortened).
+	OwnURLAllowPrefixes []string
 
 	GoogleClientID     string
 	GoogleClientSecret string
@@ -53,6 +56,13 @@ func Load() Config {
 		}
 	}
 
+	var ownAllow []string
+	for _, p := range strings.Split(os.Getenv("OWN_URL_ALLOW_PREFIXES"), ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			ownAllow = append(ownAllow, p)
+		}
+	}
+
 	appURL := strings.TrimRight(os.Getenv("APP_URL"), "/")
 	if appURL == "" {
 		appURL = DefaultAppURL
@@ -64,17 +74,18 @@ func Load() Config {
 	}
 
 	return Config{
-		Port:               port,
-		DatabaseURL:        os.Getenv("DATABASE_URL"),
-		PublicHostnames:    hosts,
-		GoogleClientID:     os.Getenv("GOOGLE_CLIENT_ID"),
-		GoogleClientSecret: os.Getenv("GOOGLE_CLIENT_SECRET"),
-		GoogleRedirectURL:  redirect,
-		AppURL:             appURL,
-		SafeBrowsingAPIKey: os.Getenv("SAFE_BROWSING_API_KEY"),
-		SignupsOpen:        os.Getenv("SIGNUPS_OPEN") != "false",
-		AlertWebhookURL:    os.Getenv("ALERT_WEBHOOK_URL"),
-		InsecureCookies:    os.Getenv("INSECURE_DEV_COOKIES") == "1",
+		Port:                port,
+		DatabaseURL:         os.Getenv("DATABASE_URL"),
+		PublicHostnames:     hosts,
+		OwnURLAllowPrefixes: ownAllow,
+		GoogleClientID:      os.Getenv("GOOGLE_CLIENT_ID"),
+		GoogleClientSecret:  os.Getenv("GOOGLE_CLIENT_SECRET"),
+		GoogleRedirectURL:   redirect,
+		AppURL:              appURL,
+		SafeBrowsingAPIKey:  os.Getenv("SAFE_BROWSING_API_KEY"),
+		SignupsOpen:         os.Getenv("SIGNUPS_OPEN") != "false",
+		AlertWebhookURL:     os.Getenv("ALERT_WEBHOOK_URL"),
+		InsecureCookies:     os.Getenv("INSECURE_DEV_COOKIES") == "1",
 	}
 }
 
