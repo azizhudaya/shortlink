@@ -95,13 +95,9 @@ Integration tests share one database, hence `-p 1`. Without
 
 ## Deploy
 
-Built from `../docker-compose.yml` with `context: ./api`, and deployed on its
-own without touching the web container:
-
-```bash
-cd /srv/shortlink && docker compose up -d --build shortlink-api
-```
+By the CI/CD pipeline on push to `main` (see
+[`../deploy/README.md`](../deploy/README.md)). The image tag is the tree hash
+of `api/`, so the API is redeployed only when `api/` changed.
 
 Requires `afh-infra` applied first (PLT-01): the `edge` and `data` networks are
-declared `external: true` and created there. Automated CI/CD is Milestone 3
-scope and not yet present.
+declared `external: true` and created there.

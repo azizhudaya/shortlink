@@ -36,19 +36,10 @@ of truth for it.
 
 ## Two components, still two independent deploys
 
-Sharing a repository does not couple the releases. Compose takes a service
-argument, so each container is still deployed on its own:
-
-```bash
-cd /srv/shortlink
-docker compose up -d --build shortlink-api    # API only — web untouched
-docker compose up -d --build shortlink-web    # web only — redirects never interrupted
-```
-
-That keeps the availability property worth having (a frontend release cannot
-interrupt the redirect path) without paying for it in cross-repo coordination.
-From M3, CI applies path filters on `api/**` and `web/**` so a change to one
-does not rebuild or redeploy the other.
+Sharing a repository does not couple the releases. Each image is tagged with
+the git tree hash of its own directory, so a commit that only touches `web/`
+leaves the API's tag, and the API container, untouched: a frontend release
+cannot interrupt the redirect path. See [`deploy/README.md`](deploy/README.md).
 
 ## Endpoints (M2)
 
@@ -139,9 +130,12 @@ cd web && npm run dev                                  # :3000, proxies /api/* t
 
 ## Deploy
 
+Push to `main`: `.github/workflows/ci-cd.yml` tests, builds both images on
+GitHub-hosted runners, and deploys them. How it works and the one-time setup:
+[`deploy/README.md`](deploy/README.md).
+
 `afh-infra` must be applied first (PLT-01): the `edge` and `data` networks are
-declared `external: true` here and created there. Automated CI/CD is
-Milestone 3 scope and not yet present.
+declared `external: true` here and created there.
 
 ## Platform contract
 

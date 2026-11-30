@@ -11,6 +11,12 @@
 # (a frontend release cannot interrupt the redirect path) while making a
 # change that spans API and UI a single atomic commit.
 #
+# Image tags are content-addressed: API_TAG / WEB_TAG are the git tree hashes
+# of api/ and web/ (`git rev-parse HEAD:api`). CI writes them into .env on the
+# VPS (deploy/vps-deploy.sh). A commit that only touches web/ leaves API_TAG
+# unchanged, so the API container (the redirect path) is not restarted.
+# `local` means "whatever this checkout builds".
+#
 # Platform rules (registry: afh-infra/docs/NETWORKS.md):
 #   - `edge` and `data` are owned by afh-infra; declared external, never created here.
 #   - container_name values are unique across the host and registered in afh-infra.
@@ -26,7 +32,7 @@ services:
   shortlink-api:
     build:
       context: ./api
-    image: ghcr.io/azizhudaya/shortlink-api:${GIT_SHA:-local}
+    image: ghcr.io/azizhudaya/shortlink-api:${API_TAG:-local}
     container_name: shortlink-api
     restart: unless-stopped
     environment:
@@ -67,7 +73,7 @@ services:
   shortlink-web:
     build:
       context: ./web
-    image: ghcr.io/azizhudaya/shortlink-web:${GIT_SHA:-local}
+    image: ghcr.io/azizhudaya/shortlink-web:${WEB_TAG:-local}
     container_name: shortlink-web
     restart: unless-stopped
     environment:

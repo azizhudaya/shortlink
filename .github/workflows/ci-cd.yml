@@ -1,0 +1,169 @@
+# CI/CD for shortlink (shortlink-api + shortlink-web).
+#
+#   PR / push  → test-api (vet, tests against a real Postgres) · test-web (typecheck)
+#   push main  → images: ghcr.io/azizhudaya/shortlink-{api,web}:<git tree hash of api/ or web/>
+#                (skipped when that exact tree is already published)
+#              → deploy through a key that can only run /srv/shortlink/vps-deploy.sh
+#                (see deploy/README.md) → smoke test
+#
+# Tags are content-addressed, so a web-only change leaves the API tag, and the
+# API container, alone.
+#
+# Deploy stays off until the one-time setup is done: repo variable
+# DEPLOY_ENABLED=true plus secrets VPS_HOST, VPS_USER, VPS_SSH_KEY, VPS_KNOWN_HOSTS.
+
+name: ci-cd
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  REGISTRY: ghcr.io/azizhudaya
+
+jobs:
+  test-api:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine # same as afh-infra
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: shortlink_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U test" --health-interval 2s --health-timeout 2s --health-retries 15
+    env:
+      TEST_DATABASE_URL: postgres://test:test@localhost:5432/shortlink_test?sslmode=disable
+    defaults:
+      run:
+        working-directory: api
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: api/go.mod
+          cache-dependency-path: api/go.sum
+      - run: go vet ./...
+      # -p 1: packages share one test database and truncate it.
+      - run: go test -p 1 ./...
+
+  test-web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+
+  image:
+    needs: [test-api, test-web]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        service: [api, web]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Tag
+        id: tag
+        run: |
+          tag=$(git rev-parse "HEAD:${{ matrix.service }}")
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "image=$REGISTRY/shortlink-${{ matrix.service }}:$tag" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Already published?
+        id: exists
+        env:
+          IMAGE: ${{ steps.tag.outputs.image }}
+        run: |
+          if docker manifest inspect "$IMAGE" >/dev/null 2>&1; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"; echo "$IMAGE already published"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: docker/setup-buildx-action@v3
+        if: steps.exists.outputs.skip != 'true'
+      - uses: docker/build-push-action@v6
+        if: steps.exists.outputs.skip != 'true'
+        with:
+          context: ${{ matrix.service }}
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.tag.outputs.image }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  deploy:
+    needs: image
+    if: github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Configure SSH
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      # The deploy key is pinned server-side to vps-deploy.sh, so the only
+      # thing this connection can do is: validate the compose file, pull these
+      # exact images (with this job's short-lived token), and roll them out.
+      - name: Deploy
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VPS: ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}
+        run: |
+          tags="$(git rev-parse HEAD:api) $(git rev-parse HEAD:web)"
+          { printf '%s\n' "$GHCR_TOKEN"; cat docker-compose.yml; } \
+            | ssh -i ~/.ssh/deploy_key -o BatchMode=yes "$VPS" "$tags"
+
+      - name: Smoke test
+        env:
+          SMOKE_SHORT_CODE: ${{ vars.SMOKE_SHORT_CODE }}
+        run: |
+          for url in https://afhs.my.id/healthz https://app.afhs.my.id/; do
+            curl -fsS -o /dev/null --retry 5 --retry-delay 3 --retry-all-errors "$url"
+            echo "ok  $url"
+          done
+          if [ -n "$SMOKE_SHORT_CODE" ]; then
+            code=$(curl -sS -o /dev/null -w '%{http_code}' "https://afhs.my.id/$SMOKE_SHORT_CODE")
+            [ "$code" = 302 ] || { echo "::error::short link /$SMOKE_SHORT_CODE returned $code, want 302"; exit 1; }
+            echo "ok  https://afhs.my.id/$SMOKE_SHORT_CODE → 302"
+          fi

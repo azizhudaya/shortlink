@@ -52,19 +52,14 @@ npx tsc --noEmit && npm run build && npm audit
 
 ## Deploy
 
-Built from `../docker-compose.yml` with `context: ./web`, and deployed on its
-own — a frontend release does not recreate the API container, so redirects are
-never interrupted by a UI change:
-
-```bash
-cd /srv/shortlink && docker compose up -d --build shortlink-web
-```
+By the CI/CD pipeline on push to `main` (see
+[`../deploy/README.md`](../deploy/README.md)). The image tag is the tree hash
+of `web/`, so a frontend release does not recreate the API container and
+redirects are never interrupted by a UI change.
 
 Requires `afh-infra` applied first (PLT-01) — `edge` is declared
 `external: true` and created there.
 
 Note (CD-01): a Next.js build peaks at 1–1.5 GB, which would trigger the OOM
-killer against Postgres on the 2 GB host. Building on the VPS with `--build`
-is acceptable only as the M1 manual-deploy stopgap and only with the API and
-Postgres memory limits in place; M3 moves the build to GitHub-hosted runners,
-which is the real fix.
+killer against Postgres on the 2 GB host, so images are built only on
+GitHub-hosted runners, never on the VPS.
