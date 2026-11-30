@@ -65,8 +65,21 @@ cp -p .env "$PREV_ENV"
 cp -p docker-compose.yml "$PREV_COMPOSE" 2>/dev/null || :
 
 printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u ci --password-stdin >/dev/null
-docker pull -q "$REPO/shortlink-api:$API_TAG" >/dev/null
-docker pull -q "$REPO/shortlink-web:$WEB_TAG" >/dev/null
+
+# A stalled registry download once held a deploy for 21 minutes. Bound each
+# pull and retry once; nothing live has changed yet, so failing here leaves
+# the running release untouched.
+pull() {
+  for attempt in 1 2; do
+    if timeout 300 docker pull -q "$1" >/dev/null; then
+      return 0
+    fi
+    printf 'deploy: pull of %s failed or timed out (attempt %s)\n' "$1" "$attempt" >&2
+  done
+  return 1
+}
+pull "$REPO/shortlink-api:$API_TAG" || die "could not pull shortlink-api:$API_TAG"
+pull "$REPO/shortlink-web:$WEB_TAG" || die "could not pull shortlink-web:$WEB_TAG"
 
 # The API runs its migrations on start, so "running" isn't "ready": ask its
 # /healthz (which pings Postgres) over the edge network, from the Caddy
